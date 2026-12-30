@@ -1,0 +1,10 @@
+node_modules/
+drive-assets/
+verify/
+verify-screenshots/
+blender/raw_glb/
+blender/previews/
+package.json
+package-lock.json
+.DS_Store
+blender/bakes/

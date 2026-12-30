@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="screen-orientation" content="landscape">
+<meta name="theme-color" content="#050406">
+<title>烬灯回廊 · 恐怖肉鸽</title>
+<link rel="stylesheet" href="./css/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23050406'/%3E%3Ccircle cx='16' cy='18' r='7' fill='%23ff9a3c'/%3E%3C/svg%3E">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="fx-vignette"></div>
+  <div id="fx-grain"></div>
+  <div id="fx-blood"></div>
+  <div id="fx-dark"></div>
+  <div id="fx-flash"></div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="hud-tl">
+      <div class="bars">
+        <div class="bar hp"><div id="hp-fill"></div><span id="hp-text"></span></div>
+        <div class="bar san"><div id="san-fill"></div><span id="san-text"></span></div>
+      </div>
+      <div id="hud-stats"><span id="st-depth">回廊 1</span><span id="st-souls">魂火 0</span><span id="st-room">庇护所</span></div>
+      <div id="hud-relics"></div>
+    </div>
+    <div id="hud-tr">
+      <canvas id="minimap" width="132" height="132"></canvas>
+      <div class="hud-btns">
+        <button id="btn-fs" class="icon-btn" aria-label="全屏">⛶</button>
+        <button id="btn-pause" class="icon-btn" aria-label="暂停">❚❚</button>
+      </div>
+    </div>
+    <div id="boss-bar" class="hidden"><div id="boss-name">司铃圣母</div><div class="bar boss"><div id="boss-fill"></div></div><div id="boss-phase"></div></div>
+    <div id="objective"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="toasts"></div>
+    <div id="weapon-tag"></div>
+  </div>
+
+  <!-- Touch controls -->
+  <div id="touch" class="hidden">
+    <div id="stick-zone"></div>
+    <div id="stick" class="hidden"><div id="stick-knob"></div></div>
+    <div id="btns">
+      <button class="tbtn" id="tb-attack" data-act="attack"><b>斩</b><small>攻击</small></button>
+      <button class="tbtn small" id="tb-dash" data-act="dash"><b>闪</b><small>闪避</small></button>
+      <button class="tbtn small" id="tb-lantern" data-act="lantern"><b>灯</b><small>提灯</small></button>
+      <button class="tbtn small" id="tb-interact" data-act="interact"><b>触</b><small>交互</small></button>
+      <button class="tbtn small" id="tb-swap" data-act="swap"><b>换</b><small>换械</small></button>
+    </div>
+  </div>
+
+  <!-- Title -->
+  <div id="screen-title" class="screen">
+    <div class="title-wrap">
+      <div class="title-eyebrow">民俗恐怖 · 动作肉鸽</div>
+      <h1 class="game-title">烬灯回廊</h1>
+      <div class="title-sub">提灯者，莫回头</div>
+      <div id="title-meta" class="meta-line"></div>
+      <div class="weapon-select" id="weapon-select"></div>
+      <button id="btn-start" class="big-btn">点灯入廊 · 横屏全屏</button>
+      <div class="title-help">手机：左半屏浮动摇杆移动 · 右侧按钮 斩 / 闪 / 灯 / 触 / 换<br>电脑：WASD 移动 · 鼠标瞄准 · 左键/J 攻击 · 空格/K 闪避 · F/L 提灯 · E 交互 · Q 换械 · Tab 地图 · Esc 暂停</div>
+    </div>
+  </div>
+
+  <!-- Choice modal -->
+  <div id="screen-choice" class="screen modal hidden">
+    <div class="panel">
+      <h2 id="choice-title">选择</h2>
+      <p id="choice-desc"></p>
+      <div id="choice-cards" class="cards"></div>
+      <button id="choice-skip" class="text-btn hidden">离开</button>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="screen-pause" class="screen modal hidden">
+    <div class="panel narrow">
+      <h2>回廊暂歇</h2>
+      <div id="pause-info" class="pause-info"></div>
+      <button id="btn-resume" class="big-btn">继续（横屏全屏）</button>
+      <button id="btn-mute" class="text-btn">声音：开</button>
+      <button id="btn-quit" class="text-btn">放弃此局</button>
+    </div>
+  </div>
+
+  <!-- Summary -->
+  <div id="screen-summary" class="screen modal hidden">
+    <div class="panel">
+      <h2 id="sum-title">灯灭</h2>
+      <div id="sum-body" class="sum-body"></div>
+      <div id="sum-unlock" class="unlock"></div>
+      <button id="btn-again" class="big-btn">再入回廊</button>
+      <button id="btn-title" class="text-btn">回到标题</button>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading"><div class="loading-flame"></div><div id="loading-text">正在点燃回廊…</div></div>
+
+  <!-- Portrait guard -->
+  <div id="rotate-guard" class="hidden">
+    <div class="phone-ico"><div class="phone-body"></div></div>
+    <h2>请将手机横过来</h2>
+    <p>《烬灯回廊》只在横屏中显形。<br>旋转手机，让黑暗铺满整个屏幕。</p>
+    <button id="btn-rotate-fs" class="big-btn">进入横屏全屏</button>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
