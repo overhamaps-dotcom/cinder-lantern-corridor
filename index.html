@@ -37,6 +37,7 @@
     <div id="hud-tr">
       <canvas id="minimap" width="132" height="132"></canvas>
       <div class="hud-btns">
+        <button id="btn-cam" class="icon-btn cam-btn" aria-label="切换视角">第三人称</button>
         <button id="btn-fs" class="icon-btn" aria-label="全屏">⛶</button>
         <button id="btn-pause" class="icon-btn" aria-label="暂停">❚❚</button>
       </div>
@@ -46,11 +47,13 @@
     <div id="prompt" class="hidden"></div>
     <div id="toasts"></div>
     <div id="weapon-tag"></div>
+    <div id="reticle" class="hidden"></div>
   </div>
 
   <!-- Touch controls -->
   <div id="touch" class="hidden">
     <div id="stick-zone"></div>
+    <div id="look-zone"></div>
     <div id="stick" class="hidden"><div id="stick-knob"></div></div>
     <div id="btns">
       <button class="tbtn" id="tb-attack" data-act="attack"><b>斩</b><small>攻击</small></button>
@@ -70,7 +73,7 @@
       <div id="title-meta" class="meta-line"></div>
       <div class="weapon-select" id="weapon-select"></div>
       <button id="btn-start" class="big-btn">点灯入廊 · 横屏全屏</button>
-      <div class="title-help">手机：左半屏浮动摇杆移动 · 右侧按钮 斩 / 闪 / 灯 / 触 / 换<br>电脑：WASD 移动 · 鼠标瞄准 · 左键/J 攻击 · 空格/K 闪避 · F/L 提灯 · E 交互 · Q 换械 · Tab 地图 · Esc 暂停</div>
+      <div class="title-help">手机：左半屏摇杆移动 · 右半屏滑动转视角 · 右上角切换第一/第三人称<br>电脑：WASD 移动 · 鼠标拖拽/方向键转视角 · 左键/J 攻击 · V 切换视角 · 空格闪避 · F 提灯 · E 交互</div>
     </div>
   </div>
 
@@ -112,9 +115,10 @@
   <!-- Portrait guard -->
   <div id="rotate-guard" class="hidden">
     <div class="phone-ico"><div class="phone-body"></div></div>
-    <h2>请将手机横过来</h2>
-    <p>《烬灯回廊》只在横屏中显形。<br>旋转手机，让黑暗铺满整个屏幕。</p>
-    <button id="btn-rotate-fs" class="big-btn">进入横屏全屏</button>
+    <h2>建议横屏体验</h2>
+    <p>横屏视野更沉浸；如开启了竖屏锁定，也可直接进入游玩。</p>
+    <button id="btn-rotate-fs" class="big-btn">横屏全屏 / 直接进入</button>
+    <button id="btn-portrait-play" class="text-btn">保持竖屏继续游玩</button>
   </div>
 </div>
 <script type="module" src="./src/main.js"></script>

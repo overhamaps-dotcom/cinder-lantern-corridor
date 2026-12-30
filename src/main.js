@@ -61,8 +61,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2)
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x040305);
-scene.fog = new THREE.FogExp2(0x06050a, 0.04);
-const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 140);
+scene.fog = new THREE.FogExp2(0x060509, 0.048);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 140);
+scene.add(camera);
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -212,7 +213,7 @@ let braziers = [], interactables = [], flames = [];
 let wallInstances = [];
 
 function clearWorld() {
-  for (const g of [worldGroup, actorGroup, fxGroup]) { while (g.children.length) { const c = g.children.pop(); c.traverse?.((o) => { if (o.isMesh && o.userData.fx) { o.geometry.dispose(); } }); } }
+  for (const g of [worldGroup, actorGroup, fxGroup]) { while (g.children.length) { const c = g.children[g.children.length - 1]; g.remove(c); c.traverse?.((o) => { if (o.isMesh && o.userData.fx) { o.geometry.dispose(); } }); } }
   colliders = []; walkRects = []; braziers = []; interactables = []; flames = []; enemies.length = 0; projectiles.length = 0; particles.length = 0;
 }
 
@@ -234,8 +235,8 @@ function buildFloor(depth) {
   for (const r of rooms) {
     walkRects.push({ x0: r.cx - hw, x1: r.cx + hw, z0: r.cz - hd, z1: r.cz + hd });
     const n = r.n;
-    if (n.e) walkRects.push({ x0: r.cx + hw - 0.5, x1: n.e.cx - hw + 0.5, z0: r.cz - DOOR / 2, z1: r.cz + DOOR / 2 });
-    if (n.s) walkRects.push({ x0: r.cx - DOOR / 2, x1: r.cx + DOOR / 2, z0: r.cz + hd - 0.5, z1: n.s.cz - hd + 0.5 });
+    if (n.e) walkRects.push({ x0: r.cx + hw - 1.5, x1: n.e.cx - hw + 1.5, z0: r.cz - DOOR / 2, z1: r.cz + DOOR / 2 });
+    if (n.s) walkRects.push({ x0: r.cx - DOOR / 2, x1: r.cx + DOOR / 2, z0: r.cz + hd - 1.5, z1: n.s.cz - hd + 1.5 });
   }
   // ground plane (dark base under everything)
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x1c1714, roughness: 0.95 }));
@@ -308,6 +309,38 @@ function buildFloor(depth) {
       inst.setMatrixAt(i, new THREE.Matrix4().multiplyMatrices(dummy.matrix, wm.matrixWorld));
     });
     worldGroup.add(inst);
+  }
+
+  // gothic stone ceiling + crossbeams (static, merged by mergeStaticWorld)
+  const ceilMat = new THREE.MeshStandardMaterial({ color: 0x141115, roughness: 0.94, metalness: 0.08 });
+  const beamMat = new THREE.MeshStandardMaterial({ color: 0x1d1613, roughness: 0.9, metalness: 0.12 });
+  const addCeil = (x, z, w, d) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ceilMat);
+    m.rotation.x = Math.PI / 2; m.position.set(x, WALL_H - 0.04, z);
+    m.receiveShadow = true; m.castShadow = false; m.userData.static = true;
+    worldGroup.add(m);
+  };
+  const addBeam = (x, z, w, h, d) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), beamMat);
+    m.position.set(x, WALL_H - h / 2 - 0.04, z);
+    m.receiveShadow = true; m.castShadow = false; m.userData.static = true;
+    worldGroup.add(m);
+  };
+  for (const r of rooms) {
+    addCeil(r.cx, r.cz, ROOM_W + 0.8, ROOM_D + 0.8);
+    for (const dz of [-5.5, 0, 5.5]) addBeam(r.cx, r.cz + dz, ROOM_W + 0.2, 0.34, 0.42);
+    if (r.n.e) {
+      const cx = (r.cx + hw + r.n.e.cx - hw) / 2;
+      const cw = (r.n.e.cx - hw) - (r.cx + hw) + 1.2;
+      addCeil(cx, r.cz, cw, DOOR + 0.8);
+      addBeam(cx, r.cz, 0.36, 0.3, DOOR + 0.2);
+    }
+    if (r.n.s) {
+      const cz = (r.cz + hd + r.n.s.cz - hd) / 2;
+      const cd = (r.n.s.cz - hd) - (r.cz + hd) + 1.2;
+      addCeil(r.cx, cz, DOOR + 0.8, cd);
+      addBeam(r.cx, cz, DOOR + 0.2, 0.3, 0.36);
+    }
   }
 
   // room contents
@@ -489,6 +522,35 @@ function resetMods() {
   player.mods = { lightRadius: 1, dmg: 1, darkCrit: 0, critMult: 1, brazierHeal: 0, dashCd: 1, dashCrit: false, loot: 1, darkSpeed: 1, darkDrain: 1, chainBonus: false, burn: 0, martyr: false, lightDmg: 1, lifesteal: 0, passiveDrain: 0, echo: 0, abyss: false, armor: 1, twin: 0, speed: 1 };
 }
 let playerObj = null, playerParts = {}, weaponMount = null, currentWeaponObj = null;
+let fpGroup = null, fpWeaponMount = null, fpWeaponObj = null, fpLanternGroup = null, fpFlameMat = null;
+
+function buildFirstPersonRig() {
+  if (fpGroup) return;
+  fpGroup = new THREE.Group();
+  fpGroup.visible = false;
+  camera.add(fpGroup);
+  fpWeaponMount = new THREE.Group();
+  fpWeaponMount.position.set(0.36, -0.34, -0.58);
+  fpGroup.add(fpWeaponMount);
+  // Off-hand glowing ritual lantern on left side
+  fpLanternGroup = new THREE.Group();
+  fpLanternGroup.position.set(-0.42, -0.38, -0.56);
+  fpLanternGroup.scale.setScalar(0.78);
+  const cageMat = new THREE.MeshStandardMaterial({ color: 0x2a201b, roughness: 0.7, metalness: 0.65 });
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.04, 8), cageMat);
+  topCap.position.y = 0.09;
+  const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.035, 8), cageMat);
+  botCap.position.y = -0.09;
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.048, 0.16, 8),
+    new THREE.MeshStandardMaterial({ color: 0xffb868, emissive: 0xff7820, emissiveIntensity: 0.9, transparent: true, opacity: 0.45, roughness: 0.2 })
+  );
+  fpFlameMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
+  const flame = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), fpFlameMat);
+  flame.scale.set(1, 1.5, 1);
+  fpLanternGroup.add(topCap, botCap, glass, flame);
+  fpGroup.add(fpLanternGroup);
+}
 
 function buildPlayerObject() {
   playerObj = spawn("player_ritualist");
@@ -499,14 +561,23 @@ function buildPlayerObject() {
   const hand = playerParts["hand_l"];
   if (hand) { hand.add(weaponMount); weaponMount.position.set(0, -0.02, 0); }
   else playerObj.add(weaponMount);
+  buildFirstPersonRig();
   setWeaponModel();
 }
 function setWeaponModel() {
   if (currentWeaponObj && weaponMount) weaponMount.remove(currentWeaponObj);
-  if (!weaponMount) return;
-  currentWeaponObj = spawn(WEAPONS[player.weapon].model);
-  currentWeaponObj.rotation.set(Math.PI / 2.2, 0, 0);
-  weaponMount.add(currentWeaponObj);
+  if (weaponMount) {
+    currentWeaponObj = spawn(WEAPONS[player.weapon].model);
+    currentWeaponObj.rotation.set(Math.PI / 2.2, 0, 0);
+    weaponMount.add(currentWeaponObj);
+  }
+  if (fpWeaponMount) {
+    if (fpWeaponObj) fpWeaponMount.remove(fpWeaponObj);
+    fpWeaponObj = spawn(WEAPONS[player.weapon].model, false);
+    fpWeaponObj.scale.setScalar(0.58);
+    fpWeaponObj.rotation.set(-0.25, -0.35, 0.18);
+    fpWeaponMount.add(fpWeaponObj);
+  }
 }
 
 // ------------------------------------------------------------------ enemies
@@ -578,14 +649,37 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyF" || e.code === "KeyL") input.lantern = true;
   if (e.code === "KeyE") input.interact = true;
   if (e.code === "KeyQ") input.swap = true;
+  if (e.code === "KeyV") toggleCamMode();
   if (e.code === "Escape" || e.code === "KeyP") togglePause();
   if (e.code === "Tab") minimapBig = !minimapBig;
 });
 window.addEventListener("keyup", (e) => { input.keys[e.code] = false; });
 const mouse = new THREE.Vector2();
-canvas.addEventListener("mousemove", (e) => { mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1); input.hasMouse = true; });
-canvas.addEventListener("mousedown", (e) => { if (e.button === 0 && !isTouch) input.mouseDown = true; });
-window.addEventListener("mouseup", () => { input.mouseDown = false; });
+const mouseLook = { active: false, dragged: false, lx: 0, ly: 0 };
+canvas.addEventListener("mousedown", (e) => {
+  if (isTouch || state !== "playing") return;
+  if (e.button === 0 || e.button === 2) {
+    mouseLook.active = true; mouseLook.dragged = false; mouseLook.lx = e.clientX; mouseLook.ly = e.clientY;
+  }
+});
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+window.addEventListener("mousemove", (e) => {
+  mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  if (mouseLook.active && state === "playing") {
+    const dx = e.clientX - mouseLook.lx, dy = e.clientY - mouseLook.ly;
+    if (Math.hypot(dx, dy) > 4) mouseLook.dragged = true;
+    camYaw -= dx * 0.0055;
+    camPitch = clamp(camPitch - dy * 0.003, -0.32, 0.24);
+    mouseLook.lx = e.clientX; mouseLook.ly = e.clientY;
+  }
+});
+window.addEventListener("mouseup", (e) => {
+  if (mouseLook.active) {
+    if (!mouseLook.dragged && e.button === 0 && state === "playing") input.attack = true;
+    mouseLook.active = false;
+  }
+  input.mouseDown = false;
+});
 
 const stickZone = $("stick-zone"), stickEl = $("stick"), knob = $("stick-knob");
 stickZone.addEventListener("pointerdown", (e) => {
@@ -606,6 +700,24 @@ stickZone.addEventListener("pointermove", (e) => {
 });
 const endStick = (e) => { if (e.pointerId !== stick.id) return; stick.id = null; stick.dx = stick.dy = 0; stickEl.classList.add("hidden"); };
 stickZone.addEventListener("pointerup", endStick); stickZone.addEventListener("pointercancel", endStick);
+
+const lookZone = $("look-zone");
+const lookDrag = { id: null, lx: 0, ly: 0 };
+lookZone.addEventListener("pointerdown", (e) => {
+  if (lookDrag.id !== null) return;
+  lookDrag.id = e.pointerId; lookDrag.lx = e.clientX; lookDrag.ly = e.clientY;
+  lookZone.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
+});
+lookZone.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== lookDrag.id) return;
+  const dx = e.clientX - lookDrag.lx, dy = e.clientY - lookDrag.ly;
+  camYaw -= dx * 0.0068;
+  camPitch = clamp(camPitch - dy * 0.0035, -0.32, 0.24);
+  lookDrag.lx = e.clientX; lookDrag.ly = e.clientY;
+});
+const endLook = (e) => { if (e.pointerId === lookDrag.id) lookDrag.id = null; };
+lookZone.addEventListener("pointerup", endLook); lookZone.addEventListener("pointercancel", endLook);
 document.querySelectorAll(".tbtn").forEach((b) => {
   b.addEventListener("pointerdown", (e) => {
     e.preventDefault(); b.classList.add("pressed");
@@ -617,33 +729,66 @@ document.querySelectorAll(".tbtn").forEach((b) => {
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 document.addEventListener("dblclick", (e) => e.preventDefault());
 
-// ------------------------------------------------------------------ fullscreen / orientation
-async function enterImmersive() {
-  const el = document.documentElement;
+// ------------------------------------------------------------------ fullscreen / orientation & camera mode
+let camMode = "third"; // "third" (over-the-shoulder) | "first" (immersive 1st-person)
+let camYaw = Math.PI, camPitch = -0.08, camCurDist = 3.5;
+
+function setCamMode(mode, silent = false) {
+  camMode = mode === "first" ? "first" : "third";
+  camera.fov = camMode === "first" ? 72 : 62;
+  camera.updateProjectionMatrix();
+  const btn = $("btn-cam");
+  if (btn) btn.textContent = camMode === "first" ? "第一人称" : "第三人称";
+  const ret = $("reticle");
+  if (ret) ret.classList.toggle("hidden", state !== "playing");
+  if (fpGroup) fpGroup.visible = camMode === "first" && state === "playing";
+  if (!silent) toast(camMode === "first" ? "已切换 · 第一人称沉浸视角" : "已切换 · 第三人称过肩视角");
+}
+function toggleCamMode() { setCamMode(camMode === "third" ? "first" : "third"); }
+$("btn-cam").addEventListener("click", (e) => { e.stopPropagation(); toggleCamMode(); });
+
+function enterImmersive() {
+  // Always unlock audio immediately on user gesture, never block entry on fullscreen/orientation
+  try { audio.unlock().catch(() => {}); } catch (e) {}
   try {
+    const el = document.documentElement;
     if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
-      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      if (el.requestFullscreen) {
+        const p = el.requestFullscreen({ navigationUI: "hide" });
+        if (p && p.catch) p.catch(() => {});
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+      }
     }
-  } catch (e) { /* fullscreen may be denied; continue */ }
-  try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape"); } catch (e) { /* iOS Safari etc. */ }
-  audio.unlock();
+  } catch (e) {}
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      const p = screen.orientation.lock("landscape");
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
 }
 function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 $("btn-fs").addEventListener("click", () => { if (isFullscreen()) { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); } else enterImmersive(); });
-$("btn-rotate-fs").addEventListener("click", () => enterImmersive());
 
 let portrait = false;
+let portraitDismissed = false;
+function dismissPortraitGuard(tryFs) {
+  portraitDismissed = true;
+  $("rotate-guard").classList.add("hidden");
+  if (tryFs) enterImmersive();
+  else { try { audio.unlock().catch(() => {}); } catch (e) {} }
+}
+$("btn-rotate-fs").addEventListener("click", () => dismissPortraitGuard(true));
+$("btn-portrait-play").addEventListener("click", () => dismissPortraitGuard(false));
+
 function checkOrientation() {
   const p = window.innerHeight > window.innerWidth && Math.min(window.innerWidth, window.innerHeight) < 900;
-  if (p !== portrait) {
-    portrait = p;
-    $("rotate-guard").classList.toggle("hidden", !p);
-    if (p && state === "playing") { pausedByPortrait = true; }
-  }
+  if (!p) portraitDismissed = false;
+  portrait = p;
+  $("rotate-guard").classList.toggle("hidden", !p || portraitDismissed);
   resize();
 }
-let pausedByPortrait = false;
 window.addEventListener("resize", checkOrientation);
 
 // ------------------------------------------------------------------ game state
@@ -665,12 +810,20 @@ function startRun(weaponId) {
   rng = mulberry32((Math.random() * 1e9) | 0);
   buildFloor(depth);
   if (!playerObj) buildPlayerObject();
+  else if (playerObj.parent !== actorGroup) actorGroup.add(playerObj);
   setWeaponModel();
-  player.x = floor.startRoom.cx; player.z = floor.startRoom.cz + 3; player.yaw = Math.PI;
-  camera.position.set(player.x, 15, player.z + 11);
+  const sr = floor.startRoom;
+  player.x = sr.cx; player.z = sr.cz + 3;
+  const openYaw = sr.n.n ? Math.PI : sr.n.e ? Math.PI / 2 : sr.n.w ? -Math.PI / 2 : 0;
+  player.yaw = openYaw; camYaw = openYaw; camPitch = -0.06; camCurDist = 3.5;
+  const cfx0 = Math.sin(camYaw), cfz0 = Math.cos(camYaw), rx0 = -cfz0, rz0 = cfx0;
+  camera.position.set(player.x - cfx0 * 3.5 + rx0 * 0.42, 2.05, player.z - cfz0 * 3.5 + rz0 * 0.42);
   state = "playing";
+  portraitDismissed = true;
+  $("rotate-guard").classList.add("hidden");
   $("screen-title").classList.add("hidden"); $("screen-summary").classList.add("hidden"); $("hud").classList.remove("hidden");
   $("touch").classList.toggle("hidden", !isTouch);
+  setCamMode(camMode, true);
   updateRelicHud();
   toast("回廊 第一层 · 庇护所");
   audio.bell(0.6);
@@ -682,11 +835,16 @@ function descend() {
   const keepRelics = player.relics.slice(), keepWeapons = player.weapons.slice(), keepWeapon = player.weapon, souls = player.souls;
   const mods = null;
   buildFloor(depth);
+  if (!playerObj) buildPlayerObject();
+  else if (playerObj.parent !== actorGroup) actorGroup.add(playerObj);
   player.relics = keepRelics; player.weapons = keepWeapons; player.weapon = keepWeapon; player.souls = souls;
   if (player.mods.abyss) { player.souls += 20; player.hp = player.maxHp; }
   else player.hp = Math.min(player.maxHp, player.hp + 30);
   player.san = Math.min(player.maxSan, player.san + 40);
-  player.x = floor.startRoom.cx; player.z = floor.startRoom.cz + 3;
+  const sr2 = floor.startRoom;
+  player.x = sr2.cx; player.z = sr2.cz + 3;
+  const openYaw2 = sr2.n.n ? Math.PI : sr2.n.e ? Math.PI / 2 : sr2.n.w ? -Math.PI / 2 : 0;
+  player.yaw = openYaw2; camYaw = openYaw2; camCurDist = 3.5;
   setWeaponModel(); updateRelicHud();
   audio.descend();
   toast("深入回廊 · 第 " + depth + " 层");
@@ -703,8 +861,18 @@ function doAttack() {
   if (player.attackCd > 0 || !player.alive) return;
   const w = WEAPONS[player.weapon];
   player.attackCd = w.cd; player.attackAnim = 0.25;
-  // aim
-  if (input.aimX !== null) player.yaw = Math.atan2(input.aimX - player.x, input.aimZ - player.z);
+  // aim along camera facing (with subtle soft-assist for enemies right in front)
+  let aimYaw = camYaw;
+  let bestD = w.range + 1.6;
+  for (const e of enemies) {
+    if (!e.alive || e.dormant) continue;
+    const d = dist2(e.x, e.z, player.x, player.z);
+    if (d < bestD) {
+      const a = Math.atan2(e.x - player.x, e.z - player.z);
+      if (Math.abs(angDiff(a, camYaw)) < 0.65) { bestD = d; aimYaw = a; }
+    }
+  }
+  player.yaw = aimYaw;
   audio.swing();
   if (w.id === "bellstaff") audio.bell(0.5);
   const critChance = (!player.lantern ? 0.2 + player.mods.darkCrit : 0.05) + (player.dashCritReady ? 1 : 0);
@@ -955,7 +1123,7 @@ function endRun(victory, quit = false) {
   const mm = Math.floor(runTime / 60), ss = Math.floor(runTime % 60);
   $("sum-body").innerHTML = "到达层数 <b>" + depth + "</b> · 击杀 <b>" + player.kills + "</b> · 魂火 <b>" + player.souls + "</b><br>遗物 <b>" + player.relics.length + "</b> · 用时 <b>" + mm + ":" + String(ss).padStart(2, "0") + "</b><br>累计：局数 " + meta.runs + " · 最深层数 " + meta.bestDepth + " · 魂火 " + meta.souls;
   $("sum-unlock").textContent = unlocks.length ? "解锁新武器：" + unlocks.join("、") : "";
-  $("hud").classList.add("hidden"); $("touch").classList.add("hidden");
+  $("hud").classList.add("hidden"); $("touch").classList.add("hidden"); $("reticle")?.classList.add("hidden"); if (fpGroup) fpGroup.visible = false;
   $("screen-summary").classList.remove("hidden");
   $("boss-bar").classList.add("hidden");
   renderWeaponSelect();
@@ -981,11 +1149,11 @@ function renderWeaponSelect() {
 }
 function showTitle() {
   state = "title";
-  $("screen-title").classList.remove("hidden"); $("hud").classList.add("hidden"); $("touch").classList.add("hidden");
+  $("screen-title").classList.remove("hidden"); $("hud").classList.add("hidden"); $("touch").classList.add("hidden"); $("reticle")?.classList.add("hidden"); if (fpGroup) fpGroup.visible = false;
   if (!floor) { rng = mulberry32(12345); resetMods(); buildFloor(1); if (!playerObj) buildPlayerObject(); player.x = floor.startRoom.cx; player.z = floor.startRoom.cz + 2; }
   renderWeaponSelect();
 }
-$("btn-start").addEventListener("click", () => { enterImmersive(); startRun(selectedWeapon); });
+$("btn-start").addEventListener("click", () => { startRun(selectedWeapon); enterImmersive(); });
 
 // ------------------------------------------------------------------ damage numbers (DOM)
 const dmgLayer = document.createElement("div"); dmgLayer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:8;overflow:hidden;"; $("app").appendChild(dmgLayer);
@@ -1050,30 +1218,36 @@ function drawMinimap() {
 }
 
 // ------------------------------------------------------------------ update
-const clock = new THREE.Clock();
+let lastFrameTime = performance.now();
 let elapsed = 0;
 const camTarget = new THREE.Vector3();
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 function updatePlayer(dt) {
-  let mx = 0, mz = 0;
-  if (input.keys["KeyW"] || input.keys["ArrowUp"]) mz -= 1;
-  if (input.keys["KeyS"] || input.keys["ArrowDown"]) mz += 1;
-  if (input.keys["KeyA"] || input.keys["ArrowLeft"]) mx -= 1;
-  if (input.keys["KeyD"] || input.keys["ArrowRight"]) mx += 1;
-  if (stick.id !== null) { mx = stick.dx; mz = stick.dy; }
-  const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
-  // mouse aim
-  if (input.hasMouse && !isTouch) {
-    raycaster.setFromCamera(mouse, camera);
-    const hit = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(groundPlane, hit)) { input.aimX = hit.x; input.aimZ = hit.z; }
-  } else input.aimX = null;
+  // Keyboard camera yaw rotation (ArrowLeft / ArrowRight)
+  if (input.keys["ArrowLeft"]) camYaw += 2.3 * dt;
+  if (input.keys["ArrowRight"]) camYaw -= 2.3 * dt;
+
+  // Input in screen/stick space: inY < 0 is forward, inX > 0 is right
+  let inX = 0, inY = 0;
+  if (input.keys["KeyW"] || input.keys["ArrowUp"]) inY -= 1;
+  if (input.keys["KeyS"] || input.keys["ArrowDown"]) inY += 1;
+  if (input.keys["KeyA"]) inX -= 1;
+  if (input.keys["KeyD"]) inX += 1;
+  if (stick.id !== null) { inX = stick.dx; inY = stick.dy; }
+  const ml = Math.hypot(inX, inY); if (ml > 1) { inX /= ml; inY /= ml; }
+
+  // Transform input to world space relative to camYaw
+  const cfx = Math.sin(camYaw), cfz = Math.cos(camYaw);
+  const crx = -cfz, crz = cfx;
+  const fwd = -inY, strafe = inX;
+  const mx = cfx * fwd + crx * strafe;
+  const mz = cfz * fwd + crz * strafe;
   if (input.mouseDown) input.attack = true;
 
   if (input.dash && player.dashCd <= 0) {
-    let dx = mx, dz = mz; if (Math.hypot(dx, dz) < 0.1) { dx = Math.sin(player.yaw); dz = Math.cos(player.yaw); }
+    let dx = mx, dz = mz; if (Math.hypot(dx, dz) < 0.1) { dx = cfx; dz = cfz; }
     const l = Math.hypot(dx, dz) || 1;
     player.dashDx = dx / l; player.dashDz = dz / l; player.dashT = 0.18; player.dashCd = 0.9 * player.mods.dashCd; player.iframes = Math.max(player.iframes, 0.32);
     if (player.mods.dashCrit) player.dashCritReady = true;
@@ -1085,7 +1259,7 @@ function updatePlayer(dt) {
   if (input.interact) { doInteract(); input.interact = false; }
   if (input.swap) { swapWeapon(); input.swap = false; }
 
-  let speed = 5.2 * player.mods.speed;
+  let speed = 5.4 * player.mods.speed;
   if (!player.lantern) speed *= player.mods.darkSpeed;
   if (player.dashT > 0) { player.dashT -= dt; moveEntity(player, player.dashDx * 16 * dt, player.dashDz * 16 * dt, player.radius); }
   else {
@@ -1094,9 +1268,12 @@ function updatePlayer(dt) {
     moveEntity(player, player.vx * dt, player.vz * dt, player.radius);
   }
   const moving = Math.hypot(player.vx, player.vz) > 0.5 || player.dashT > 0;
-  if (ml > 0.1 && player.dashT <= 0 && input.aimX === null) player.yaw = Math.atan2(mx, mz);
-  else if (input.aimX !== null && (input.mouseDown || ml < 0.1)) player.yaw = Math.atan2(input.aimX - player.x, input.aimZ - player.z);
-  else if (ml > 0.1 && input.aimX !== null) player.yaw = Math.atan2(input.aimX - player.x, input.aimZ - player.z);
+  if (camMode === "first") {
+    player.yaw = camYaw;
+  } else if (player.attackAnim <= 0) {
+    const targetYaw = ml > 0.15 ? Math.atan2(mx, mz) : camYaw;
+    player.yaw += angDiff(targetYaw, player.yaw) * (1 - Math.pow(0.0004, dt));
+  }
   if (moving) { player.stepT -= dt; if (player.stepT <= 0) { audio.footstep(); player.stepT = 0.36; } player.bob += dt * 11; }
 
   player.attackCd -= dt; player.dashCd -= dt; player.iframes -= dt; player.hurtT -= dt; player.attackAnim -= dt;
@@ -1123,23 +1300,38 @@ function updatePlayer(dt) {
   if (playerParts["leg_l"]) playerParts["leg_l"].rotation.x = moving ? Math.sin(player.bob) * 0.5 : 0;
   if (playerParts["leg_r"]) playerParts["leg_r"].rotation.x = moving ? -Math.sin(player.bob) * 0.5 : 0;
   if (playerParts["body"]) playerParts["body"].rotation.z = moving ? Math.sin(player.bob * 0.5) * 0.03 : 0;
-  playerObj.visible = !(player.iframes > 0 && Math.floor(elapsed * 20) % 2 === 0);
+  playerObj.visible = camMode !== "first" && !(player.iframes > 0 && Math.floor(elapsed * 20) % 2 === 0);
 
-  // lantern flicker
+  // lantern flicker + cinematic forward corridor beam
   const target = player.lantern ? 1 : 0;
   player.lanternLevel = lerp(player.lanternLevel, target, 1 - Math.pow(0.001, dt));
-  const flick = 0.88 + 0.08 * Math.sin(elapsed * 17.3) + 0.05 * Math.sin(elapsed * 31.7 + 1.3) + (Math.random() < 0.02 ? -0.25 : 0);
+  const flick = 0.90 + 0.06 * Math.sin(elapsed * 17.3) + 0.04 * Math.sin(elapsed * 31.7 + 1.3) + (Math.random() < 0.015 ? -0.18 : 0);
   const lowSan = player.san / player.maxSan;
-  const radiusMul = player.mods.lightRadius * (0.75 + 0.25 * lowSan);
-  const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
-  lanternLight.position.set(player.x - fx * 1.5, 4.2, player.z - fz * 1.5);
-  lanternLight.target.position.set(player.x + fx * 5, 0, player.z + fz * 5);
-  lanternLight.intensity = 260 * player.lanternLevel * flick * radiusMul;
-  lanternLight.distance = 26 * radiusMul;
-  lanternLight.angle = Math.PI / 3.6;
-  lanternFill.position.set(player.x, 2.0, player.z);
-  lanternFill.intensity = 16 * player.lanternLevel * flick * radiusMul + 2.2;
-  lanternFill.distance = 8 * radiusMul;
+  const radiusMul = player.mods.lightRadius * (0.78 + 0.22 * lowSan);
+  const lfx = Math.sin(camYaw), lfz = Math.cos(camYaw);
+  const lrx = -lfz, lrz = lfx;
+  lanternLight.position.set(player.x + lrx * 0.24 + lfx * 0.35, 1.58, player.z + lrz * 0.24 + lfz * 0.35);
+  lanternLight.target.position.set(player.x + lfx * 12, 1.05 + camPitch * 4.0, player.z + lfz * 12);
+  lanternLight.intensity = 230 * player.lanternLevel * flick * radiusMul;
+  lanternLight.distance = 28 * radiusMul;
+  lanternLight.angle = Math.PI / 2.9;
+  lanternLight.penumbra = 0.65;
+  lanternFill.position.set(player.x + lfx * 0.4, 1.75, player.z + lfz * 0.4);
+  lanternFill.intensity = 15 * player.lanternLevel * flick * radiusMul + 3.0;
+  lanternFill.distance = 10 * radiusMul;
+  // First-person viewmodel animation
+  if (fpGroup) {
+    fpGroup.visible = camMode === "first" && state === "playing";
+    if (fpGroup.visible) {
+      const bobX = moving ? Math.cos(player.bob * 0.5) * 0.022 : Math.sin(elapsed * 1.4) * 0.004;
+      const bobY = moving ? Math.abs(Math.sin(player.bob)) * 0.024 : Math.cos(elapsed * 1.8) * 0.005;
+      fpWeaponMount.position.set(0.36 + bobX - swing * 0.28, -0.34 - bobY + swing * 0.08, -0.58 - swing * 0.22);
+      fpWeaponMount.rotation.set(-swing * 1.15, swing * 0.85, swing * 0.45);
+      fpLanternGroup.position.set(-0.42 - bobX * 0.8, -0.38 - bobY * 0.9, -0.56);
+      fpLanternGroup.rotation.z = Math.sin(elapsed * 2.2) * 0.05;
+      if (fpFlameMat) fpFlameMat.color.setHex(player.lantern ? 0xffe4a0 : 0x332018);
+    }
+  }
   // lantern flame emissive
   const fl = playerParts["lantern_flame"];
   if (fl && fl.material) { fl.material.emissiveIntensity = 12 * (0.15 + 0.85 * player.lanternLevel) * flick; }
@@ -1330,39 +1522,83 @@ function updateEnvironment(dt) {
 
 function updateCamera(dt) {
   if (state === "title" || state === "summary") {
-    titleAngle += dt * 0.08;
-    const r = floor ? floor.startRoom : { cx: 0, cz: 0 };
+    titleAngle += dt * 0.12;
     const cx = player.x, cz = player.z;
-    camera.position.lerp(new THREE.Vector3(cx + Math.sin(titleAngle) * 9, 5.5 + Math.sin(titleAngle * 0.7) * 0.8, cz + Math.cos(titleAngle) * 9), 1 - Math.pow(0.01, dt));
-    camera.lookAt(cx, 1.2, cz);
-    // title lighting
-    lanternLight.position.set(cx - 2, 4, cz - 2); lanternLight.target.position.set(cx, 0, cz);
-    lanternLight.intensity = 120 * (0.9 + 0.1 * Math.sin(elapsed * 15));
-    lanternFill.position.set(cx, 2, cz); lanternFill.intensity = 8;
+    camera.position.lerp(new THREE.Vector3(cx + Math.sin(titleAngle) * 5.2, 2.3 + Math.sin(titleAngle * 0.7) * 0.25, cz + Math.cos(titleAngle) * 5.2), 1 - Math.pow(0.01, dt));
+    camera.lookAt(cx, 1.3, cz);
+    lanternLight.position.set(cx - 1.5, 2.8, cz - 1.5); lanternLight.target.position.set(cx, 0.8, cz);
+    lanternLight.intensity = 140 * (0.9 + 0.1 * Math.sin(elapsed * 15));
+    lanternFill.position.set(cx, 2.0, cz); lanternFill.intensity = 10;
     if (playerObj) { playerObj.position.set(player.x, 0, player.z); playerObj.rotation.y = titleAngle + Math.PI; playerObj.visible = true; }
+    if (fpGroup) fpGroup.visible = false;
     return;
   }
-  const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
-  const aspect = camera.aspect;
-  const height = aspect < 1.6 ? 11.5 : 10.5;
-  camTarget.set(player.x + fx * 1.2, 0.6, player.z + fz * 1.2);
-  const desired = new THREE.Vector3(player.x, height, player.z + (aspect < 1.6 ? 9.0 : 8.2));
-  camera.position.lerp(desired, 1 - Math.pow(0.002, dt));
-  // sanity shake
+
+  const cfx = Math.sin(camYaw), cfz = Math.cos(camYaw);
+  const crx = -cfz, crz = cfx;
   const san = player.san / player.maxSan;
-  if (san < 0.4 || !player.lantern) { const k = (!player.lantern ? 0.04 : 0) + (san < 0.4 ? (0.4 - san) * 0.25 : 0); camera.position.x += rand(-k, k); camera.position.y += rand(-k, k); }
-  if (player.hurtT > 0) { camera.position.x += rand(-0.12, 0.12); }
-  camera.lookAt(camTarget.x, 0.8, camTarget.z);
-  camera.rotation.z += !player.lantern ? Math.sin(elapsed * 0.8) * 0.012 : 0;
+  const shakeAmt = (!player.lantern ? 0.018 : 0) + (san < 0.4 ? (0.4 - san) * 0.08 : 0) + (player.hurtT > 0 ? 0.09 : 0);
+
+  if (camMode === "first") {
+    const moving = Math.hypot(player.vx, player.vz) > 0.5;
+    const headBob = moving ? Math.sin(player.bob) * 0.045 : 0;
+    camera.position.set(
+      player.x + (shakeAmt ? rand(-shakeAmt, shakeAmt) : 0),
+      1.62 + headBob + (shakeAmt ? rand(-shakeAmt, shakeAmt) : 0),
+      player.z
+    );
+    camTarget.set(player.x + cfx * 8.0, 1.58 + camPitch * 5.2, player.z + cfz * 8.0);
+    camera.lookAt(camTarget);
+    camera.rotation.z += !player.lantern ? Math.sin(elapsed * 0.8) * 0.01 : 0;
+    return;
+  }
+
+  // Third-person over-the-shoulder with wall-collision pullback
+  const maxDist = 3.45;
+  const shoulderOff = 0.42;
+  const anchorX = player.x + crx * shoulderOff;
+  const anchorZ = player.z + crz * shoulderOff;
+  // Find maximum safe distance inside walkable dungeon space (never clips behind walls)
+  let safeDist = maxDist;
+  const steps = 14;
+  for (let i = 1; i <= steps; i++) {
+    const d = (maxDist * i) / steps;
+    const sx = anchorX - cfx * d;
+    const sz = anchorZ - cfz * d;
+    if (!inWalkable(sx, sz, 0.42) || blockedByCollider(sx, sz, 0.22)) {
+      safeDist = Math.max(0.75, (maxDist * (i - 1)) / steps);
+      break;
+    }
+  }
+  const distRate = safeDist < camCurDist ? 0.00005 : 0.008;
+  camCurDist = lerp(camCurDist, safeDist, 1 - Math.pow(distRate, dt));
+
+  const desiredX = anchorX - cfx * camCurDist;
+  const desiredY = clamp(2.02 - camPitch * 0.85, 1.55, WALL_H - 0.65);
+  const desiredZ = anchorZ - cfz * camCurDist;
+  const smooth = 1 - Math.pow(0.00008, dt);
+  camera.position.set(
+    lerp(camera.position.x, desiredX, smooth) + (shakeAmt ? rand(-shakeAmt, shakeAmt) : 0),
+    lerp(camera.position.y, desiredY, smooth) + (shakeAmt ? rand(-shakeAmt, shakeAmt) : 0),
+    lerp(camera.position.z, desiredZ, smooth)
+  );
+  camTarget.set(
+    player.x + cfx * 6.0 + crx * 0.30,
+    1.42 + camPitch * 4.2,
+    player.z + cfz * 6.0 + crz * 0.30
+  );
+  camera.lookAt(camTarget);
+  camera.rotation.z += !player.lantern ? Math.sin(elapsed * 0.8) * 0.009 : 0;
 }
 
 let fpsAcc = 0, fpsN = 0;
 function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now();
+  const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
+  lastFrameTime = now;
   elapsed += dt;
-  if (portrait && state === "playing") { /* paused by portrait guard */ }
-  const active = state === "playing" && !portrait;
+  const active = state === "playing" && !(portrait && !portraitDismissed);
   if (active) {
     runTime += dt;
     updatePlayer(dt);
@@ -1397,5 +1633,5 @@ function frame() {
   $("loading").classList.add("done");
   setTimeout(() => $("loading").remove(), 700);
   frame();
-  window.__game = { player, enemies, get state() { return state; }, get floor() { return floor; }, startRun, renderer, scene, models };
+  window.__game = { player, enemies, get state() { return state; }, get floor() { return floor; }, get camMode() { return camMode; }, get camYaw() { return camYaw; }, setCamMode, toggleCamMode, startRun, renderer, scene, camera, models, canStand, moveEntity };
 })();
